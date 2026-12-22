@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Referrer: OpenStreetMap exige saber desde qué sitio se piden los mapas -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<!-- Seguridad: el navegador bloquea cualquier envío de datos (connect-src 'none') -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://cdn.jsdelivr.net 'unsafe-inline'; style-src https://cdn.jsdelivr.net 'unsafe-inline'; img-src data: https://cdn.jsdelivr.net https://tile.openstreetmap.org https://ibasemaps-api.arcgis.com; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Programación de correrías</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:14px/1.4 system-ui,Segoe UI,Arial,sans-serif;color:#1c2430}
+body{display:flex}
+aside{width:340px;flex:none;overflow-y:auto;background:#f6f7f9;border-right:1px solid #d5d9e0;padding:12px}
+main{flex:1;position:relative;min-width:0}
+#mapa{position:absolute;inset:0}
+#avisoSinCalles{position:absolute;z-index:1000;left:10px;right:10px;bottom:30px;margin:0}
+h1{font-size:18px;margin:0 0 10px}
+section{background:#fff;border:1px solid #d5d9e0;border-radius:8px;padding:10px;margin-bottom:10px}
+h2{font-size:14px;margin:0 0 8px}
+button,.boton{font:inherit;padding:6px 10px;border:1px solid #aab2bf;background:#fff;border-radius:6px;cursor:pointer;display:inline-block;color:inherit}
+button:hover,.boton:hover{background:#eef2f8}
+button.activo,.principal{background:#1f5fbf;border-color:#1f5fbf;color:#fff}
+button.activo:hover,.principal:hover{background:#194e9e}
+button:disabled{opacity:.45;cursor:default}
+input[type=number],input[type=password]{font:inherit;padding:5px;border:1px solid #aab2bf;border-radius:6px;width:90px}
+input[type=password]{width:100%}
+.fila{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.ayuda{color:#5b6575;font-size:12px;margin:6px 0 0}
+.aviso{background:#fff4d6;border:1px solid #e2b84a;border-radius:6px;padding:8px;margin-top:8px}
+.error{background:#fde7e7;border:1px solid #d96a6a;border-radius:6px;padding:8px;margin-top:8px}
+.lista{max-height:190px;overflow-y:auto;margin-top:6px}
+.item{display:flex;align-items:center;gap:6px;padding:3px 0}
+.item span.nombre{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#grupos span.nombre{white-space:normal}
+.color{width:13px;height:13px;border-radius:50%;flex:none;border:1px solid #0005}
+.grupo{width:30px;height:30px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 3px #0008;display:flex;align-items:center;justify-content:center}
+.grupo b{background:#fff;border-radius:9px;padding:0 4px;font-size:12px;color:#000}
+.grupo.sel{border:4px solid #000;box-shadow:0 0 0 2px #fff}
+.detalle{max-height:260px;overflow-y:auto;min-width:230px}
+.detalle article{border-top:1px solid #ddd;padding:5px 0;overflow-wrap:anywhere}
+#barra{position:absolute;z-index:1000;top:10px;left:50%;transform:translateX(-50%);background:#fff;border:1px solid #aab2bf;border-radius:8px;padding:8px;box-shadow:0 2px 8px #0003;display:none;white-space:nowrap}
+dialog{border:1px solid #aab2bf;border-radius:8px;width:min(900px,94vw);max-height:86vh;padding:14px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{border:1px solid #d5d9e0;padding:4px 6px;text-align:left;vertical-align:top}
+.tabla{max-height:60vh;overflow:auto;margin:10px 0}
+@media(max-width:760px){body{flex-direction:column}aside{width:100%;height:45%;order:2}main{height:55%;flex:none}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Programación de correrías</h1>
+
+  <section>
+    <h2>1. Cargar solicitudes</h2>
+    <label class="boton principal">Elegir archivo Excel (.xlsx)<input id="archivo" type="file" accept=".xlsx" hidden></label>
+    <div id="estado" class="ayuda">El archivo se lee solo en su computador; no se envía a ningún servidor.</div>
+    <div class="fila"><button id="verErrores" hidden></button></div>
+  </section>
+
+  <section>
+    <h2>2. Reglas</h2>
+    <div class="fila"><button id="todas">Todas</button><button id="ninguna">Ninguna</button></div>
+    <div id="leyenda" class="lista"><p class="ayuda">Cargue un archivo para ver las reglas.</p></div>
+  </section>
+
+  <section>
+    <h2>3. Seleccionar</h2>
+    <div class="fila">
+      <button data-modo="ver" class="activo">Ver detalle</button>
+      <button data-modo="clic">Seleccionar con clic</button>
+      <button data-modo="poligono">Dibujar polígono</button>
+    </div>
+    <div id="poligonos" class="lista"></div>
+    <hr>
+    <b>Agrupar labores cercanas</b>
+    <div class="fila"><label>Radio (metros) <input id="radio" type="number" min="10" step="50" value="300"></label></div>
+    <div class="fila"><label>Máximo por grupo <input id="maximo" type="number" min="1" step="1" value="15"></label></div>
+    <div class="fila"><label><input id="soloSel" type="checkbox"> Agrupar solo lo seleccionado</label></div>
+    <div class="fila"><button id="agrupar">Sugerir grupos</button><button id="quitarGrupos">Quitar</button></div>
+    <div id="resumenGrupos" class="ayuda"></div>
+    <div id="grupos" class="lista"></div>
+  </section>
+
+  <section>
+    <h2>Selección actual</h2>
+    <div id="resumenSel">Nada seleccionado.</div>
+    <div class="fila"><button id="verSel">Ver lista</button><button id="limpiarSel">Limpiar selección</button></div>
+  </section>
+
+  <section>
+    <h2>Mapa de fondo</h2>
+    <div class="fila"><button id="calles" class="activo">Calles</button><button id="satelite">Satélite</button></div>
+    <div id="cajaClave" hidden>
+      <p class="ayuda">El satélite es opcional y necesita una clave gratuita de Esri (se crea en location.arcgis.com). Se guarda solo en este navegador. Sin clave, use "Abrir en Google Maps" en cada punto.</p>
+      <input id="claveEsri" type="password" placeholder="Pegue aquí la clave de Esri" autocomplete="off">
+      <div class="fila"><button id="usarClave">Usar clave</button><button id="borrarClave">Borrar clave</button></div>
+    </div>
+    <div id="avisoMapa"></div>
+  </section>
+</aside>
+
+<main>
+  <div id="mapa"></div>
+  <div id="avisoSinCalles" class="aviso" hidden></div>
+  <div id="barra">
+    <span id="textoBarra"></span>
+    <button id="terminar" class="principal">Terminar polígono</button>
+    <button id="deshacer">Deshacer punto</button>
+    <button id="cancelar">Cancelar</button>
+  </div>
+</main>
+
+<dialog id="ventana">
+  <h2 id="tituloVentana"></h2>
+  <div id="cuerpoVentana" class="tabla"></div>
+  <form method="dialog"><button class="principal">Cerrar</button></form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz" crossorigin="anonymous"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+if (!window.L || !window.ExcelJS) {
+  document.body.textContent = "No se pudieron cargar los componentes del mapa o de Excel. Revise su conexión a internet y recargue la página.";
+  throw new Error("librerías no disponibles");
+}
+const COLUMNAS = ["LATITUD","LONGITUD","CPTA_ID_INSTAL","CPTA_ID_REGLA","ID_SOLICITUD","OBSERVACIONES","NROTRA_FK"];
+const COLORES = ["#e6194b","#3cb44b","#4363d8","#f58231","#911eb4","#42d4f4","#f032e6","#9a6324","#808000","#000075","#bfef45","#800000"];
+
+/* Estado: aquí queda todo lo cargado y seleccionado */
+const E = { filas: [], errores: [], avisos: [], puntos: [], reglas: new Map(), ocultas: new Set(), sel: new Set(),
+            poligonos: [], grupos: [], modo: "ver", trazo: [], contPol: 0 };
+
+/* ---------- Mapa ---------- */
+const mapa = L.map("mapa", { preferCanvas: true }).setView([6.25, -75.57], 8);
+const lienzo = L.canvas({ tolerance: 5 });
+const capaPuntos = L.layerGroup().addTo(mapa), capaPol = L.layerGroup().addTo(mapa),
+      capaGrupos = L.layerGroup().addTo(mapa), capaTrazo = L.layerGroup().addTo(mapa);
+/* OpenStreetMap solo entrega mapas a páginas publicadas en internet (http/https) */
+const publicada = /^https?:$/.test(location.protocol) && self.origin !== "null";
+const calles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, referrerPolicy: "strict-origin-when-cross-origin", attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>' });
+if (publicada) calles.addTo(mapa);
+let satelite = null;
+const SIN_CALLES = "El mapa de calles no está disponible porque la herramienta se abrió como archivo o en vista previa. Ábrala desde su dirección de GitHub Pages. Los puntos y la selección sí funcionan.";
+function avisarSinCalles() { $("avisoSinCalles").hidden = publicada || !$("calles").classList.contains("activo"); }
+
+$("avisoSinCalles").textContent = SIN_CALLES; avisarSinCalles();
+
+/* Algunos navegadores bloquean el almacenamiento; la herramienta sigue funcionando */
+const memoria = {
+  leer: () => { try { return localStorage.getItem("claveEsri") || ""; } catch { return ""; } },
+  guardar: v => { try { v ? localStorage.setItem("claveEsri", v) : localStorage.removeItem("claveEsri"); } catch {} }
+};
+let claveEsri = memoria.leer();
+function marcarFondo(sat) { $("satelite").classList.toggle("activo", sat); $("calles").classList.toggle("activo", !sat); avisarSinCalles(); }
+function ponerSatelite() {
+  if (satelite) mapa.removeLayer(satelite);
+  satelite = L.tileLayer("https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=" + encodeURIComponent(claveEsri), {
+    maxZoom: 19, attribution: 'Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> | Esri, Vantor, Earthstar Geographics, and the GIS User Community' });
+  satelite.once("tileerror", () => { $("avisoMapa").innerHTML = '<div class="error">El satélite no cargó. Revise la clave o la conexión.</div>'; $("cajaClave").hidden = false; });
+  mapa.removeLayer(calles); satelite.addTo(mapa); marcarFondo(true);
+}
+function ponerCalles() { if (satelite) mapa.removeLayer(satelite); if (publicada) calles.addTo(mapa); marcarFondo(false); }
+$("calles").onclick = () => { $("cajaClave").hidden = true; $("avisoMapa").textContent = ""; ponerCalles(); };
+$("satelite").onclick = () => { $("cajaClave").hidden = false; if (claveEsri) ponerSatelite(); };
+$("usarClave").onclick = () => {
+  claveEsri = $("claveEsri").value.trim() || claveEsri;
+  if (!claveEsri) return;
+  memoria.guardar(claveEsri); $("claveEsri").value = ""; $("avisoMapa").textContent = ""; ponerSatelite();
+};
+$("borrarClave").onclick = () => { claveEsri = ""; memoria.guardar(""); $("claveEsri").value = ""; $("avisoMapa").textContent = ""; ponerCalles(); };
+
+/* ---------- Lectura del Excel ---------- */
+function texto(v) {                       // convierte cualquier celda en texto
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object") {
+    if (v.richText) return v.richText.map(t => t.text).join("").trim();
+    if ("result" in v) return texto(v.result);
+    if ("text" in v) return texto(v.text);
+    if (v.error) return String(v.error);
+    return "";                            // fórmula sin resultado guardado
+  }
+  return String(v).trim();
+}
+function coordenada(t, limite, nombre) {  // acepta punto o coma decimal
+  if (t === "") return { error: nombre + " vacía" };
+  const s = t.replace(/\u2212/g, "-").replace(/\s/g, "");
+  if (!/^[+-]?\d+([.,]\d+)?$/.test(s)) return { error: nombre + ' no es un número: "' + t + '"' };
+  const n = Number(s.replace(",", "."));
+  if (Math.abs(n) > limite) return { error: nombre + " fuera de rango: " + t };
+  return { n };
+}
+function revisarFila(v, numero) {
+  const lat = coordenada(v.LATITUD, 90, "LATITUD"), lng = coordenada(v.LONGITUD, 180, "LONGITUD");
+  const motivos = [lat.error, lng.error].filter(Boolean);
+  if (!motivos.length) {
+    if (lat.n === 0 || lng.n === 0) motivos.push("Coordenada en cero");
+    else if (lat.n < -60 && lng.n > -5 && lng.n < 14) motivos.push("LATITUD y LONGITUD parecen intercambiadas");
+  }
+  if (!v.ID_SOLICITUD) motivos.push("ID_SOLICITUD vacío");
+  return motivos.length ? { error: motivos.join("; ") } : { fila: numero, lat: lat.n, lng: lng.n, v };
+}
+async function leerExcel(datos) {
+  const libro = new ExcelJS.Workbook();
+  await libro.xlsx.load(datos);
+  const hoja = libro.worksheets[0];
+  if (!hoja) throw new Error("El archivo no tiene hojas.");
+  const posicion = {}, repetidas = [];
+  hoja.getRow(1).eachCell((celda, i) => {
+    const nombre = texto(celda.value).toUpperCase();
+    if (COLUMNAS.includes(nombre)) { if (posicion[nombre]) repetidas.push(nombre); else posicion[nombre] = i; }
+  });
+  const faltan = COLUMNAS.filter(c => !posicion[c]);
+  if (faltan.length) throw new Error("Faltan columnas en la primera fila de la primera hoja: " + faltan.join(", "));
+  if (repetidas.length) throw new Error("Hay columnas repetidas: " + repetidas.join(", "));
+  const filas = [], errores = [], avisos = [], ids = new Map();
+  hoja.eachRow((fila, numero) => {
+    if (numero === 1) return;
+    const v = {};
+    for (const c of COLUMNAS) v[c] = texto(fila.getCell(posicion[c]).value);
+    if (COLUMNAS.every(c => !v[c])) return;          // fila totalmente vacía
+    const r = revisarFila(v, numero);
+    if (r.error) { errores.push({ fila: numero, id: v.ID_SOLICITUD, motivo: r.error }); return; }
+    if (r.lat < -4.3 || r.lat > 13.5 || r.lng < -82 || r.lng > -66)
+      avisos.push({ fila: numero, id: v.ID_SOLICITUD, motivo: "Cargada, pero la coordenada está fuera de Colombia" });
+    if (ids.has(v.ID_SOLICITUD))
+      avisos.push({ fila: numero, id: v.ID_SOLICITUD, motivo: "Cargada, pero ID_SOLICITUD repetido (ya está en la fila " + ids.get(v.ID_SOLICITUD) + ")" });
+    else ids.set(v.ID_SOLICITUD, numero);
+    filas.push(r);
+  });
+  return { filas, errores, avisos };
+}
+$("archivo").onchange = async ev => {
+  const f = ev.target.files[0];
+  ev.target.value = "";
+  if (!f) return;
+  if (E.sel.size || E.poligonos.length) {
+    if (!confirm("Al cargar otro archivo se pierden la selección y los polígonos. ¿Continuar?")) return;
+  }
+  $("estado").textContent = "Leyendo " + f.name + "…";
+  try {
+    cargar(await leerExcel(await f.arrayBuffer()), f.name);
+  } catch (e) {
+    $("estado").innerHTML = "";
+    const caja = nodo("div", "No se cargó el archivo. " + (e.message || e) + (E.filas.length ? " Se conserva el archivo anterior." : ""));
+    caja.className = "error";
+    $("estado").append(caja);
+  }
+};
+function cargar(res, nombre) {
+  Object.assign(E, res);
+  E.sel.clear(); E.ocultas.clear(); E.poligonos = []; E.contPol = 0; capaPol.clearLayers(); mapa.closePopup();
+  fijarModo("ver");
+  const porClave = new Map(), conteo = new Map();
+  E.filas.forEach((f, i) => {
+    f.regla = f.v.CPTA_ID_REGLA || "(sin regla)";
+    conteo.set(f.regla, (conteo.get(f.regla) || 0) + 1);
+    const clave = f.lat.toFixed(6) + "," + f.lng.toFixed(6);
+    if (!porClave.has(clave)) porClave.set(clave, { lat: f.lat, lng: f.lng, items: [] });
+    porClave.get(clave).items.push(i);
+  });
+  E.puntos = [...porClave.values()];
+  E.reglas = new Map([...conteo.keys()].sort((a, b) => a.localeCompare(b, "es", { numeric: true }))
+    .map((r, i) => [r, { n: conteo.get(r), color: COLORES[i] || "hsl(" + Math.round(i * 137.5 % 360) + ",70%,42%)" }]));
+  $("estado").textContent = nombre + ": " + E.filas.length + " solicitudes en " + E.puntos.length + " puntos.";
+  const b = $("verErrores"), ne = E.errores.length, na = E.avisos.length;
+  b.hidden = !(ne || na);
+  b.textContent = "Ver " + ne + " fila(s) con error y " + na + " advertencia(s)";
+  b.style.background = ne ? "#fde7e7" : "#fff4d6";
+  pintarLeyenda(); limpiarGrupos(); listaPoligonos(); pintar();
+  if (E.puntos.length) mapa.fitBounds(E.puntos.map(p => [p.lat, p.lng]), { padding: [30, 30], maxZoom: 17 });
+}
+
+/* ---------- Utilidades de pantalla (textContent evita que un dato del Excel se ejecute) ---------- */
+function nodo(etiqueta, contenido, clase) {
+  const n = document.createElement(etiqueta);
+  if (contenido !== undefined) n.textContent = contenido;
+  if (clase) n.className = clase;
+  return n;
+}
+function boton(t, accion) { const b = nodo("button", t); b.type = "button"; b.onclick = accion; return b; }
+function ventana(titulo, encabezados, filas) {
+  $("tituloVentana").textContent = titulo;
+  const tabla = nodo("table"), cab = nodo("tr");
+  encabezados.forEach(h => cab.append(nodo("th", h)));
+  tabla.append(cab);
+  filas.forEach(f => { const tr = nodo("tr"); f.forEach(c => tr.append(nodo("td", c))); tabla.append(tr); });
+  $("cuerpoVentana").replaceChildren(tabla);
+  $("ventana").showModal();
+}
+$("verErrores").onclick = () => ventana("Filas con error (no cargadas) y advertencias", ["Tipo","Fila de Excel","ID_SOLICITUD","Motivo"],
+  [...E.errores.map(x => ["Error", x.fila, x.id, x.motivo]), ...E.avisos.map(x => ["Advertencia", x.fila, x.id, x.motivo])]);
+
+/* ---------- Reglas, puntos y detalle ---------- */
+const visibles = p => p.items.filter(i => !E.ocultas.has(E.filas[i].regla));
+function pintarLeyenda() {
+  $("leyenda").replaceChildren(...[...E.reglas].map(([regla, info]) => {
+    const l = nodo("label", undefined, "item"), c = nodo("input"), color = nodo("span", undefined, "color");
+    c.type = "checkbox"; c.checked = !E.ocultas.has(regla); color.style.background = info.color;
+    c.onchange = () => { c.checked ? E.ocultas.delete(regla) : E.ocultas.add(regla); limpiarGrupos(); mapa.closePopup(); pintar(); };
+    l.append(c, color, nodo("span", regla, "nombre"), nodo("span", String(info.n)));
+    return l;
+  }));
+}
+function filtrarTodo(ocultar) { E.ocultas = new Set(ocultar ? E.reglas.keys() : []); pintarLeyenda(); limpiarGrupos(); mapa.closePopup(); pintar(); }
+$("todas").onclick = () => filtrarTodo(false);
+$("ninguna").onclick = () => filtrarTodo(true);
+
+function pintar() {
+  capaPuntos.clearLayers();
+  for (const p of E.puntos) {
+    const ids = visibles(p);
+    if (!ids.length) continue;
+    const marcadas = ids.filter(i => E.sel.has(i)).length;
+    const colores = [...new Set(ids.map(i => E.reglas.get(E.filas[i].regla).color))];
+    let m;
+    if (ids.length === 1) {
+      m = L.circleMarker([p.lat, p.lng], { renderer: lienzo, bubblingMouseEvents: false, radius: marcadas ? 9 : 7,
+        color: marcadas ? "#000" : "#fff", weight: marcadas ? 4 : 1.5, fillColor: colores[0], fillOpacity: 1 });
+    } else {
+      const fondo = colores.length === 1 ? colores[0]
+        : "conic-gradient(" + colores.map((c, i) => c + " " + (i * 100 / colores.length) + "% " + ((i + 1) * 100 / colores.length) + "%").join(",") + ")";
+      const sel = marcadas === ids.length ? " sel" : "";
+      const texto_ = marcadas && !sel ? marcadas + "/" + ids.length : String(ids.length);
+      m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", iconSize: [30, 30],
+        html: '<div class="grupo' + sel + '" style="background:' + fondo + '"><b>' + texto_ + "</b></div>" }) });
+    }
+    m.on("click", () => clicPunto(p));
+    m.addTo(capaPuntos);
+  }
+  resumen();
+}
+function clicPunto(p) {
+  if (E.modo === "poligono") return agregarVertice(L.latLng(p.lat, p.lng));
+  if (E.modo === "clic") {
+    const ids = visibles(p), todas = ids.every(i => E.sel.has(i));
+    ids.forEach(i => todas ? E.sel.delete(i) : E.sel.add(i));
+    return pintar();
+  }
+  detalle(p);
+}
+function detalle(p) {
+  const ids = visibles(p), caja = nodo("div", undefined, "detalle");
+  caja.append(nodo("b", ids.length + " solicitud(es) en este punto"));
+  const enlace = nodo("a", "Abrir en Google Maps");
+  enlace.href = "https://www.google.com/maps/search/?api=1&query=" + p.lat + "%2C" + p.lng;
+  enlace.target = "_blank"; enlace.rel = "noopener noreferrer";
+  const linea = nodo("div"); linea.append(enlace); caja.append(linea);
+  const todas = ids.every(i => E.sel.has(i));
+  caja.append(boton(todas ? "Quitar de la selección" : "Agregar a la selección", () => {
+    ids.forEach(i => todas ? E.sel.delete(i) : E.sel.add(i)); pintar(); detalle(p);
+  }));
+  for (const i of ids) {
+    const f = E.filas[i], a = nodo("article");
+    for (const c of ["ID_SOLICITUD","CPTA_ID_REGLA","CPTA_ID_INSTAL","NROTRA_FK","OBSERVACIONES"]) {
+      const d = nodo("div"); d.append(nodo("b", c + ": "), f.v[c] || "—"); a.append(d);
+    }
+    caja.append(a);
+  }
+  L.popup({ maxWidth: 320 }).setLatLng([p.lat, p.lng]).setContent(caja).openOn(mapa);
+}
+
+/* ---------- Selección ---------- */
+function resumen() {
+  if (!E.sel.size) { $("resumenSel").textContent = "Nada seleccionado."; return; }
+  const puntos = E.puntos.filter(p => p.items.some(i => E.sel.has(i))).length;
+  const ocultas = [...E.sel].filter(i => E.ocultas.has(E.filas[i].regla)).length;
+  $("resumenSel").textContent = E.sel.size + " solicitud(es) en " + puntos + " punto(s)." +
+    (ocultas ? " Atención: " + ocultas + " están ocultas por el filtro de reglas." : "");
+}
+$("limpiarSel").onclick = () => { E.sel.clear(); mapa.closePopup(); pintar(); };
+$("verSel").onclick = () => ventana("Solicitudes seleccionadas: " + E.sel.size, COLUMNAS,
+  [...E.sel].sort((a, b) => a - b).map(i => COLUMNAS.map(c => E.filas[i].v[c])));
+
+function fijarModo(m) {
+  E.modo = m; E.trazo = []; capaTrazo.clearLayers(); mapa.closePopup();
+  document.querySelectorAll("[data-modo]").forEach(b => b.classList.toggle("activo", b.dataset.modo === m));
+  $("barra").style.display = m === "poligono" ? "block" : "none";
+  m === "poligono" ? mapa.doubleClickZoom.disable() : mapa.doubleClickZoom.enable();
+  mapa.getContainer().style.cursor = m === "poligono" ? "crosshair" : "";
+  dibujarTrazo();
+}
+document.querySelectorAll("[data-modo]").forEach(b => b.onclick = () => fijarModo(b.dataset.modo));
+
+/* ---------- Polígonos ---------- */
+function agregarVertice(ll) {
+  const a = mapa.latLngToContainerPoint(ll);
+  const cerca = v => mapa.latLngToContainerPoint(v).distanceTo(a) < 8;
+  if (E.trazo.length >= 3 && cerca(E.trazo[0])) return terminarPoligono();
+  if (E.trazo.length && cerca(E.trazo[E.trazo.length - 1])) return;
+  E.trazo.push(ll); dibujarTrazo();
+}
+function dibujarTrazo() {
+  capaTrazo.clearLayers();
+  if (E.trazo.length) {
+    L.polyline(E.trazo, { color: "#1f5fbf", interactive: false }).addTo(capaTrazo);
+    E.trazo.forEach(v => L.circleMarker(v, { radius: 4, color: "#1f5fbf", interactive: false }).addTo(capaTrazo));
+  }
+  $("textoBarra").textContent = "Clic en el mapa para marcar esquinas (" + E.trazo.length + ") ";
+  $("terminar").disabled = E.trazo.length < 3;
+  $("deshacer").disabled = !E.trazo.length;
+}
+function dentro(p, v) {                    // ¿el punto está dentro del polígono?
+  let si = false;
+  for (let i = 0, j = v.length - 1; i < v.length; j = i++) {
+    if ((v[i].lat > p.lat) !== (v[j].lat > p.lat) &&
+        p.lng < (v[j].lng - v[i].lng) * (p.lat - v[i].lat) / (v[j].lat - v[i].lat) + v[i].lng) si = !si;
+  }
+  return si;
+}
+const enPoligono = vertices => E.puntos.filter(p => dentro(p, vertices)).flatMap(visibles);
+function terminarPoligono() {
+  if (E.trazo.length < 3) return;
+  const vertices = E.trazo.slice();
+  const capa = L.polygon(vertices, { renderer: lienzo, color: "#1f5fbf", weight: 2, fillOpacity: .07, interactive: false });
+  const pol = { nombre: "Polígono " + (++E.contPol), vertices, capa };
+  E.poligonos.push(pol); capa.addTo(capaPol);
+  enPoligono(vertices).forEach(i => E.sel.add(i));
+  fijarModo("ver"); listaPoligonos(); pintar();
+}
+function listaPoligonos() {
+  $("poligonos").replaceChildren(...E.poligonos.map(pol => {
+    const d = nodo("div", undefined, "item");
+    d.append(nodo("span", pol.nombre + " (" + enPoligono(pol.vertices).length + ")", "nombre"),
+      boton("Seleccionar", () => { E.sel = new Set(enPoligono(pol.vertices)); pintar(); mapa.fitBounds(pol.capa.getBounds()); }),
+      boton("Borrar", () => { capaPol.removeLayer(pol.capa); E.poligonos = E.poligonos.filter(x => x !== pol); listaPoligonos(); }));
+    return d;
+  }));
+}
+mapa.on("click", e => { if (E.modo === "poligono") agregarVertice(e.latlng); });
+mapa.on("dblclick", () => { if (E.modo === "poligono") terminarPoligono(); });
+$("terminar").onclick = terminarPoligono;
+$("deshacer").onclick = () => { E.trazo.pop(); dibujarTrazo(); };
+$("cancelar").onclick = () => fijarModo("ver");
+L.DomEvent.disableClickPropagation($("barra"));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && E.modo === "poligono") fijarModo("ver"); });
+
+/* ---------- Agrupación sugerida (distancia en línea recta) ---------- */
+function agruparPuntos(lista, radio, maximo) {
+  if (!lista.length) return [];
+  const k = 111320, coseno = Math.cos(lista[0].lat * Math.PI / 180);
+  const nodos = lista.map(p => ({ ...p, x: p.lng * k * coseno, y: p.lat * k, usado: false }));
+  const celdas = new Map();                // cuadrícula para no comparar todos contra todos
+  const celda = (i, j) => i + ":" + j;
+  nodos.forEach(n => {
+    n.i = Math.floor(n.x / radio); n.j = Math.floor(n.y / radio);
+    const c = celda(n.i, n.j);
+    if (!celdas.has(c)) celdas.set(c, []);
+    celdas.get(c).push(n);
+  });
+  nodos.forEach(n => {
+    n.vecinos = [];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++)
+      for (const o of celdas.get(celda(n.i + a, n.j + b)) || []) {
+        const d = Math.hypot(o.x - n.x, o.y - n.y);
+        if (o !== n && d <= radio) n.vecinos.push({ o, d });
+      }
+    n.vecinos.sort((a, b) => a.d - b.d);
+    n.peso = n.vecinos.reduce((s, v) => s + v.o.ids.length, n.ids.length);
+  });
+  const grupos = [];
+  for (const semilla of [...nodos].sort((a, b) => b.peso - a.peso)) {
+    if (semilla.usado) continue;
+    semilla.usado = true;
+    const g = { lat: semilla.lat, lng: semilla.lng, ids: [...semilla.ids], alcance: 0, puntos: 1 };
+    for (const { o, d } of semilla.vecinos) {
+      if (o.usado || g.ids.length + o.ids.length > maximo) continue;
+      o.usado = true; g.ids.push(...o.ids); g.puntos++; g.alcance = Math.max(g.alcance, d);
+    }
+    grupos.push(g);
+  }
+  return grupos.sort((a, b) => b.ids.length - a.ids.length);
+}
+function limpiarGrupos() { E.grupos = []; capaGrupos.clearLayers(); $("grupos").replaceChildren(); $("resumenGrupos").textContent = ""; }
+$("quitarGrupos").onclick = limpiarGrupos;
+$("agrupar").onclick = () => {
+  limpiarGrupos();
+  const radio = Number($("radio").value), maximo = Math.floor(Number($("maximo").value));
+  if (!(radio >= 1 && maximo >= 1)) { $("resumenGrupos").textContent = "Escriba un radio y un máximo mayores que cero."; return; }
+  const solo = $("soloSel").checked;
+  const lista = E.puntos.map(p => ({ lat: p.lat, lng: p.lng, ids: visibles(p).filter(i => !solo || E.sel.has(i)) })).filter(p => p.ids.length);
+  if (!lista.length) { $("resumenGrupos").textContent = "No hay solicitudes para agrupar."; return; }
+  const todos = agruparPuntos(lista, radio, maximo);
+  E.grupos = todos.filter(g => g.ids.length > 1);
+  $("resumenGrupos").textContent = E.grupos.length + " grupo(s) sugeridos; " + (todos.length - E.grupos.length) +
+    " solicitud(es) quedan solas. Toque un grupo para agregarlo a la selección.";
+  $("grupos").replaceChildren(...E.grupos.map((g, n) => {
+    L.circle([g.lat, g.lng], { renderer: lienzo, radius: Math.max(g.alcance, 25), color: "#333", weight: 1, dashArray: "5 4", fill: false, interactive: false }).addTo(capaGrupos);
+    const d = nodo("div", undefined, "item");
+    const nota = g.ids.length > maximo ? " – un solo punto supera el máximo" : "";
+    d.append(nodo("span", "Grupo " + (n + 1) + ": " + g.ids.length + " solicitudes, " + g.puntos + " punto(s)" + nota, "nombre"),
+      boton("Agregar", () => { g.ids.forEach(i => E.sel.add(i)); pintar(); mapa.setView([g.lat, g.lng], Math.max(mapa.getZoom(), 15)); }));
+    d.title = d.firstChild.textContent;
+    return d;
+  }));
+};
+window.addEventListener("beforeunload", e => { if (E.sel.size || E.poligonos.length) e.preventDefault(); });
+</script>
+</body>
+</html>
